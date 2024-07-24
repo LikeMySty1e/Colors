@@ -31,3 +31,142 @@ body {
     text-wrap: balance;
   }
 }
+
+body {
+  width: 100%;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+}
+
+.App {
+}
+
+.page {
+  width: 100%;
+  height: 100vh;
+  background-color: rgba(8,8,50,0.87);
+
+  display: flex;
+  justify-content: space-between;
+}
+
+.page__sidebar {
+  font-family: Snell Roundhand, cursive;
+  font-weight: normal;
+
+  width: 260px;
+  background-color: #010101;
+
+  border-left: 3px solid;
+  border-bottom-left-radius: 10px;
+  border-top-left-radius: 10px;
+
+  /*box-shadow: inset 3px 3px 2px #2cb67d;*/
+}
+
+/* SIDEBAR */
+
+.sidebar__content {
+  width: 100%;
+  padding-top: 30%;
+
+  justify-content: center;
+  text-align: center;
+}
+
+.sidebar__title {
+  margin: auto auto 40px;
+  text-align: center;
+  vertical-align: center;
+
+  font-size: 32px;
+  line-height: 32px;
+}
+
+.sidebar__input__box {
+  position: relative;
+
+  margin: auto auto 40px;
+  width: 100%;
+
+  justify-content: center;
+}
+
+.sidebar__input {
+  outline: none;
+
+  width: 180px;
+  padding: 8px 4px;
+
+  background-color: #010101;
+
+  border: none;
+  border-bottom: 1px solid #212b22;
+
+  transition: 0.2s all;
+}
+
+.sidebar__input:focus {
+  border-bottom: 1px solid;
+  border-bottom-left-radius: 5px;
+  border-bottom-right-radius: 5px;
+}
+
+.input__label {
+  position: absolute;
+  top: -28px;
+  left: 18px;
+
+  font-size: 14px;
+
+  text-align: center;
+}
+
+.sidebar__button {
+  outline: none;
+
+  width: 200px;
+  padding: 8px 16px;
+
+  background-color: #010101;
+
+  border: 1px solid #212b22;
+  border-radius: 10px;
+
+  cursor: pointer;
+}
+
+.sidebar__button:hover {
+  border-bottom: 1px solid;
+
+  box-shadow: 2px 2px 2px;
+}
+
+.sidebar__button:active {
+  border: 1px solid;
+}
+
+/* COLOR TABLE */
+
+.page__content {
+  width: calc(100% - 320px);
+  margin: 0 15px 0;
+  padding: 10px;
+
+  background-color: #010101;
+  border-left: 3px solid;
+  border-right: 3px solid;
+  border-radius: 10px;
+}
+
+.color__table {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.color__box {
+  color: white;
+}
+
+
