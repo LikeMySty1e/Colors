@@ -1,14 +1,16 @@
+'use client';
+
 import React, { ChangeEvent } from 'react';
 // import PropTypes from 'prop-types';
-import cn from 'classnames';
+// import cn from 'classnames';
 import style from './style.module.css';
 import {
     buildRgb,
     calculateColorDifference,
     orderByLuminance,
-    quantization
-} from '@/components/Canvas/helpers/rgbHelper';
-import { convertRGBtoHSL, hslToHex, rgbToHex } from '@/components/Canvas/helpers/colorConvertationHelper';
+    // quantization
+} from '@/app/canvas/helpers/rgbHelper';
+import { convertRGBtoHSL, hslToHex, rgbToHex } from '@/app/canvas/helpers/colorConvertationHelper';
 import Tone from '@/components/Tone';
 
 interface Color {
@@ -97,7 +99,7 @@ const Canvas: React.FC = () => {
         }
     };
     
-    const extractColor = (e: MouseEvent<HTMLCanvasElement>) => {
+    const extractColor = (e: React.MouseEvent<HTMLCanvasElement, MouseEvent>) => {
         if (!canvasRef.current || !currentImageData) {
             return;
         }
@@ -124,7 +126,7 @@ const Canvas: React.FC = () => {
     
     return (
         <div className={style.canvasContainer}>
-            <input type="file" id="imgfile" onChange={main} />
+            <input type="file" id="imgfile" accept="image/png, image/jpeg" onChange={main} />
             <canvas
                 ref={canvasRef}
                 id="canvas"

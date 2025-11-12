@@ -4,7 +4,7 @@ import React from 'react';
 import { nanoid } from 'nanoid';
 import Tone from '../components/Tone';
 import colors from '../data/colors.json';
-import Canvas from '@/components/Canvas';
+import Canvas from '@/app/canvas/page';
 
 export default function Home() {
     const [mainColor, setMainColor] = React.useState<string>(`#2cb67d`);
@@ -32,7 +32,7 @@ export default function Home() {
     }, []);
     
     const addNewColor = () => {
-        const colorInput: HTMLElement | null = document.getElementById(`input__color`);
+        const colorInput: HTMLInputElement | null = document.getElementById(`input__color`) as HTMLInputElement;
 
         if (colorInput?.value && colorInput?.value.length < 8) {
             setPalette([...palette, <Tone
@@ -81,8 +81,6 @@ export default function Home() {
                     </div>
                 </aside>
             </div>
-            
-            <Canvas />
         </div>
     </React.Fragment>;
 }
