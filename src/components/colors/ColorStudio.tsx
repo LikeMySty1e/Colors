@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { flushSync } from "react-dom";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { defaultColor, normalizeHex, toRgb } from "@/lib/colors";
-import { firstCollection, readCollections, saveCollection, type Collection, type PaletteColor } from "@/lib/palette-db";
-import { initialOrder, moveColor, orderColors, readPaletteOrder, shuffleColors, sortLabels, storePaletteOrder, type PaletteOrder, type SortMode } from "@/lib/palette-order";
+import { deleteCollection, firstCollection, readCollections, saveCollection, type Collection, type PaletteColor } from "@/lib/palette-db";
+import { forgetPaletteOrder, initialOrder, moveColor, orderColors, readPaletteOrder, shuffleColors, sortLabels, storePaletteOrder, type PaletteOrder, type SortMode } from "@/lib/palette-order";
 import ColorDetails from "./ColorDetails";
 import PaletteDisk from "./PaletteDisk";
 import PhotoSampler from "./PhotoSampler";
 import RecordLabel from "./RecordLabel";
 import RecordShelf from "./RecordShelf";
+import RecordThumbnail from "./RecordThumbnail";
 
 type ShelfForeground = { frame: CSSProperties; records: { id: string; style: CSSProperties }[] };
 
@@ -18,6 +20,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   const [activeId, setActiveId] = useState(firstCollection.id);
   const [phase, setPhase] = useState<"out" | "in">();
   const switching = useRef(false);
+  const deletedRecords = useRef(new Set<string>());
   const [foreground, setForeground] = useState<ShelfForeground>();
   const outgoingAnimation = useRef<Animation>();
   const seatingAnimation = useRef<Animation>();
@@ -38,7 +41,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   const draggedSwatch = useRef<string>();
   const paletteHex = useMemo(() => orderColors(colors.map(color => color.hex), order), [colors, order]);
   const colorsByHex = useMemo(() => new Map(colors.map(color => [color.hex, color])), [colors]);
-  const canReorder = order.mode === "custom" && colors.length > 1;
+  const canReorder = colors.length > 1;
   const selectedColor = colors.find(color => color.hex === selected);
   const [red, green, blue] = toRgb(selected);
 
@@ -67,9 +70,10 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   }
 
   function replaceCollection(record: Collection) {
+    if (deletedRecords.current.has(record.id)) return;
     setCollections(previous => previous.some(collection => collection.id === record.id)
       ? previous.map(collection => collection.id === record.id ? record : collection)
-      : [...previous, record]);
+      : [record, ...previous]);
   }
 
   function activate(record: Collection) {
@@ -91,6 +95,15 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     const shelfScale = to.width / from.width;
     const direction = x < 0 ? 1 : -1;
     const raised = Math.max(20, from.width * 0.075);
+    const shelfBounds = shelf.closest(".shelf-records")?.getBoundingClientRect();
+    const shelfBesideDisk = shelfBounds && shelfBounds.right <= from.left;
+    const clearance = to.width * .6 + 8;
+    const pullX = shelfBesideDisk
+      ? shelfBounds.right - (from.left + from.width / 2) + clearance
+      : x + direction * 38;
+    const pullY = shelfBounds && !shelfBesideDisk
+      ? shelfBounds.bottom - (from.top + from.height / 2) + clearance
+      : y - 36;
 
     function pose(offset: number, left: number, top: number, scale: number, tilt: number, turn: number, shadow: number, easing: string): Keyframe {
       return {
@@ -104,7 +117,8 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     const flightEnd = .76;
     const frames = incoming ? [
       pose(0, x, y, shelfScale, 0, 0, 0, "ease-out"),
-      pose(.23, x + direction * 24, y - 28, shelfScale * 1.16, 20, -8, 8, "ease-in-out"),
+      pose(.13, x + direction * 16, y - 12, shelfScale, 4, -2, 4, "ease-in"),
+      pose(.36, pullX, pullY, shelfScale * 1.06, 15, -7, 11, "ease-in-out"),
       pose(.67, x * .26, y * .21 - raised, .84, 15, 5, 23, "ease-out"),
       pose(.89, 0, -raised * .23, 1, 4, -1, 12, "ease-in"),
       pose(1, 0, 0, 1, 0, 0, 0, "linear"),
@@ -115,7 +129,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
       pose(.61 / flightEnd, x + direction * 24, y - 29, shelfScale * 1.24, 13, 5, 12, "ease-out"),
       pose(1, x + direction * 9, y - 20, shelfScale * 1.07, 0, 0, 8, "linear"),
     ];
-    return disk.animate(frames, { duration: incoming ? 780 : 1030 * flightEnd, fill: "both" });
+    return disk.animate(frames, { duration: incoming ? 880 : 1030 * flightEnd, fill: "both" });
   }
 
   function captureShelfForeground(id: string): ShelfForeground | undefined {
@@ -126,7 +140,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     const origin = studio.getBoundingClientRect();
     const frame = shelf.getBoundingClientRect();
     const records: { id: string; style: CSSProperties }[] = [];
-    // Only records in front of this slot should cover the returning disc.
+    // The following records sit in front of the slot during both transfers.
     for (let row = slot.nextElementSibling; row; row = row.nextElementSibling) {
       const disc = row.querySelector(".shelf-mini");
       if (!disc) continue;
@@ -175,6 +189,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     seatingAnimation.current?.cancel();
     seatingAnimation.current = undefined;
     if (recordMotion.current) recordMotion.current.style.visibility = "";
+    setForeground(captureShelfForeground(activeId));
     const animation = animateRecord(activeId, true);
     const complete = () => {
       setForeground(undefined);
@@ -218,10 +233,56 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     setBusy(true);
     try {
       const record = { id: crypto.randomUUID(), name: "Коллекция " + (collections.length + 1), colors: [] };
-      replaceCollection(await saveCollection(record.id, current => current, record));
+      const saved = await saveCollection(record.id, current => current, record);
+      flushSync(() => replaceCollection(saved));
       await switchRecord(record);
     } catch {
       setMessage("Не удалось создать коллекцию.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeRecord() {
+    if (!ready || busy || switching.current) return;
+    switching.current = true;
+    setBusy(true);
+    try {
+      const result = await deleteCollection(activeId);
+      deletedRecords.current.add(activeId);
+      forgetPaletteOrder(activeId);
+      setOrders(previous => {
+        const remaining = { ...previous };
+        delete remaining[activeId];
+        return remaining;
+      });
+
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!reducedMotion) {
+        flushSync(() => {
+          setPhotoMode(false);
+          setPhase("out");
+        });
+        const disk = recordMotion.current;
+        if (disk) {
+          const distance = window.innerHeight - disk.getBoundingClientRect().top + 36;
+          const animation = disk.animate([
+            { transform: "translateY(0)", easing: "cubic-bezier(.36,0,.7,1)" },
+            { transform: `translateY(${distance}px)` },
+          ], { duration: 540, fill: "both" });
+          outgoingAnimation.current = animation;
+          await animation.finished.catch(() => {});
+        }
+      }
+
+      setCollections(result.collections);
+      activate(result.next);
+      if (reducedMotion) switching.current = false;
+      else setPhase("in");
+    } catch {
+      switching.current = false;
+      setPhase(undefined);
+      setMessage("Не удалось удалить коллекцию.");
     } finally {
       setBusy(false);
     }
@@ -247,7 +308,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     if (!canReorder) return;
     const next = moveColor(paletteHex, source, target);
     if (next === paletteHex) return;
-    updateOrder({ ...order, custom: next });
+    updateOrder({ ...order, mode: "custom", custom: next });
     setMessage("Порядок цветов обновлён");
   }
 
@@ -278,6 +339,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   }
 
   async function saveDetails(color: PaletteColor) {
+    if (deletedRecords.current.has(activeId)) return;
     try {
       replaceCollection(await saveCollection(activeId, record => ({
         ...record,
@@ -285,7 +347,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
       })));
       setMessage("Детали сохранены");
     } catch {
-      setMessage("Не удалось сохранить детали.");
+      if (!deletedRecords.current.has(activeId)) setMessage("Не удалось сохранить детали.");
     }
   }
 
@@ -376,7 +438,11 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
               </div>
             </section>
             <section className="panel collection" aria-labelledby="collection-title">
-              <div className="panel-heading"><h2 id="collection-title">Коллекция</h2><span className="count">{colors.length}</span></div>
+              <div className="panel-heading">
+                <h2 id="collection-title">Коллекция</h2><span className="count">{colors.length}</span>
+              </div>
+              <button type="button" className="text-button delete-record" disabled={!ready || busy || Boolean(phase)}
+                onClick={() => void removeRecord()}>Удалить коллекцию</button>
               {!photoMode && (
                 <div className="palette-sort">
                   <label htmlFor="palette-sort">Сортировка на диске</label>
@@ -427,6 +493,12 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
                 {!colors.length && <p>Добавьте первый цвет в коллекцию.</p>}
               </div>
             </section>
+            {photoMode && (
+              <section className="panel collection photo-record-preview" aria-labelledby="photo-record-title">
+                <div className="panel-heading"><h2 id="photo-record-title">{active.name}</h2></div>
+                <RecordThumbnail colors={paletteHex} standalone />
+              </section>
+            )}
           </aside>
         </div>
       </main>

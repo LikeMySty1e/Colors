@@ -33,6 +33,14 @@ export function storePaletteOrder(id: string, order: PaletteOrder) {
   }
 }
 
+export function forgetPaletteOrder(id: string) {
+  try {
+    localStorage.removeItem(storageKey(id));
+  } catch {
+    // The collection itself has already been removed.
+  }
+}
+
 function hue(hex: string) {
   const [red, green, blue] = toRgb(hex);
   const max = Math.max(red, green, blue);

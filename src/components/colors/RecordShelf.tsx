@@ -2,6 +2,8 @@ import type { CSSProperties, FocusEvent, PointerEvent } from "react";
 import type { Collection } from "@/lib/palette-db";
 import { initialOrder, orderColors, type PaletteOrder } from "@/lib/palette-order";
 
+import RecordThumbnail from "./RecordThumbnail";
+
 function positionName(event: FocusEvent<HTMLButtonElement> | PointerEvent<HTMLButtonElement>) {
   const button = event.currentTarget;
   const disc = button.querySelector(".shelf-mini");
@@ -31,14 +33,11 @@ export default function RecordShelf({ collections, orders, active, busy, hiddenP
       <div className="shelf-records">
         {collections.map((record, index) => {
           const colors = orderColors(record.colors.map(color => color.hex), orders[record.id] ?? initialOrder);
-          const fill = colors.length > 1 ? "conic-gradient(" + colors.map((color, index) =>
-            color + " " + index / colors.length * 100 + "% " + (index + 1) / colors.length * 100 + "%"
-          ).join(",") + ")" : colors[0];
           return (
             <button type="button" key={record.id} data-record={record.id} className="shelf-record" style={{ "--shelf-layer": index + 1 } as CSSProperties}
               aria-current={active === record.id ? "true" : undefined}
               onPointerEnter={positionName} onFocus={positionName} disabled={busy} onClick={() => onSelect(record.id)} aria-label={record.name}>
-              <span className="shelf-mini" style={{ background: fill, visibility: hiddenPreviews?.includes(record.id) ? "hidden" : undefined }} aria-hidden="true" />
+              <RecordThumbnail colors={colors} hidden={hiddenPreviews?.includes(record.id)} />
               <span className="shelf-name" aria-hidden="true">{record.name}</span>
             </button>
           );

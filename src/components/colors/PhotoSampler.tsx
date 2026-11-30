@@ -170,7 +170,7 @@ export default function PhotoSampler({ onSample }: { onSample: (color: string) =
       <div className="photo-stage">
         {!photo && <div className="photo-empty"><span aria-hidden="true">⊞</span><p>Загрузите изображение</p></div>}
         <div className="photo-frame" hidden={!photo} style={{
-          width: photo ? "min(" + photo.width + "px, " + (photo.width / photo.height * 480) + "px, " + (photo.width / photo.height * 60) + "vh)" : undefined,
+          width: photo ? `min(100%, ${photo.width}px, calc((var(--photo-stage-height) - 18px) * ${photo.width / photo.height}))` : undefined,
         }}>
           <canvas ref={canvasRef} aria-label="Изображение для выбора цвета"
             onPointerDown={event => {

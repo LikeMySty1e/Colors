@@ -57,7 +57,31 @@ export async function saveCollection(id: string, update: (collection: Collection
           return;
         }
         result = existing ? update(existing) : create!;
-        store.put(existing ? collections.map(collection => collection.id === id ? result : collection) : [...collections, result], "collections");
+        store.put(existing ? collections.map(collection => collection.id === id ? result : collection) : [result, ...collections], "collections");
+      };
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+export async function deleteCollection(id: string): Promise<{ collections: Collection[]; next: Collection }> {
+  const database = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction("palette", "readwrite");
+      const store = transaction.objectStore("palette");
+      const request = store.get("collections");
+      let result: { collections: Collection[]; next: Collection };
+      request.onsuccess = () => {
+        const previous: Collection[] = request.result ?? [firstCollection];
+        const index = previous.findIndex(collection => collection.id === id);
+        const collections = previous.filter(collection => collection.id !== id);
+        if (!collections.length) collections.push({ ...firstCollection, id: crypto.randomUUID() });
+        result = { collections, next: collections[index] ?? collections[0] };
+        store.put(collections, "collections");
       };
       transaction.oncomplete = () => resolve(result);
       transaction.onabort = () => reject(transaction.error);
