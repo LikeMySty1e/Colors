@@ -1,14 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { defaultColor, normalizeHex, referenceColors, toRgb } from "@/lib/colors";
-import { changePalette, readPalette } from "@/lib/palette-db";
+import { changePalette, readPalette, type PaletteColor } from "@/lib/palette-db";
+import { initialOrder, moveColor, orderColors, readPaletteOrder, shuffleColors, sortLabels, storePaletteOrder, type PaletteOrder, type SortMode } from "@/lib/palette-order";
+import ColorDetails from "./ColorDetails";
 import PaletteDisk from "./PaletteDisk";
 import PhotoSampler from "./PhotoSampler";
 
 export default function ColorStudio({ initialPhotoMode = false }: { initialPhotoMode?: boolean }) {
-  const [colors, setColors] = useState<string[]>([]);
+  const [colors, setColors] = useState<PaletteColor[]>([]);
   const [selected, setSelected] = useState(defaultColor);
   const [draft, setDraft] = useState(defaultColor);
   const [photoMode, setPhotoMode] = useState(initialPhotoMode);
@@ -17,15 +19,22 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   const [storageError, setStorageError] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [order, setOrder] = useState(initialOrder);
+  const draggedSwatch = useRef<string>();
+  const paletteHex = useMemo(() => orderColors(colors.map(color => color.hex), order), [colors, order]);
+  const colorsByHex = useMemo(() => new Map(colors.map(color => [color.hex, color])), [colors]);
+  const canReorder = order.mode === "custom" && colors.length > 1;
+  const selectedColor = colors.find(color => color.hex === selected);
   const [red, green, blue] = toRgb(selected);
 
   useEffect(() => {
     let active = true;
+    setOrder(readPaletteOrder());
     readPalette().then(saved => {
       if (active) {
         setColors(saved);
-        setSelected(saved[0] ?? defaultColor);
-        setDraft(saved[0] ?? defaultColor);
+        setSelected(saved[0]?.hex ?? defaultColor);
+        setDraft(saved[0]?.hex ?? defaultColor);
         setReady(true);
       }
     }).catch(() => {
@@ -33,6 +42,27 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     });
     return () => { active = false; };
   }, []);
+
+  function updateOrder(next: PaletteOrder) {
+    setOrder(next);
+    storePaletteOrder(next);
+  }
+
+  function changeSort(mode: SortMode) {
+    if (mode === "random") {
+      updateOrder({ ...order, mode, random: shuffleColors(paletteHex) });
+    } else {
+      updateOrder({ ...order, mode, custom: order.custom.length ? order.custom : paletteHex });
+    }
+  }
+
+  function reorder(source: string, target: string) {
+    if (!canReorder) return;
+    const next = moveColor(paletteHex, source, target);
+    if (next === paletteHex) return;
+    updateOrder({ ...order, custom: next });
+    setMessage("Порядок цветов обновлён");
+  }
 
   function select(color: string) {
     setSelected(color);
@@ -45,14 +75,23 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     if (!color || busy || !ready) return;
     setBusy(true);
     try {
-      const next = await changePalette(color, remove);
+      const next = await changePalette({ type: remove ? "remove" : "add", hex: color });
       setColors(next);
       if (!remove) select(color);
-      setMessage(remove ? "Цвет удалён" : colors.includes(color) ? "Цвет уже в палитре" : "Цвет сохранён");
+      setMessage(remove ? "Цвет удалён" : colors.some(item => item.hex === color) ? "Цвет уже в палитре" : "Цвет сохранён");
     } catch {
       setMessage("Не удалось обновить палитру.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveDetails(color: PaletteColor) {
+    try {
+      setColors(await changePalette({ type: "details", color }));
+      setMessage("Детали сохранены");
+    } catch {
+      setMessage("Не удалось сохранить детали.");
     }
   }
 
@@ -70,6 +109,10 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
       <header className="topbar">
         <div className="topbar-inner">
           <Link href="/" className="brand"><span className="brand-mark" aria-hidden="true" />Colors</Link>
+          <div className="studio-heading">
+            <h1>Цветовая студия<span>.</span></h1>
+            <p>Соберите палитру из любимых оттенков и цветов с фотографий.</p>
+          </div>
           <nav className="segments" aria-label="Рабочая область">
             <button onClick={() => setPhotoMode(false)} aria-pressed={!photoMode}>Палитра</button>
             <button onClick={() => { setPhotoMode(true); setHovered(null); }} aria-pressed={photoMode}>Из фото</button>
@@ -78,10 +121,6 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
         </div>
       </header>
       <main className="studio">
-        <header className="studio-heading">
-          <h1>Цветовая студия<span>.</span></h1>
-          <p>Соберите палитру из любимых оттенков и цветов с фотографий.</p>
-        </header>
         <div className="workspace">
           <section className="panel work-panel" aria-labelledby="work-title">
             <div className="panel-heading">
@@ -90,10 +129,12 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
             </div>
             <div hidden={photoMode} className="disk-stage">
               <div className="disk-grid" aria-hidden="true" />
-              <PaletteDisk colors={colors} selected={selected} onSelect={select} onHover={setHovered} />
+              <PaletteDisk colors={paletteHex} selected={selected} onSelect={select} onHover={setHovered} onReorder={canReorder ? reorder : undefined}>
+                {selectedColor && <ColorDetails key={selectedColor.hex} color={selectedColor} onSave={saveDetails} />}
+              </PaletteDisk>
             </div>
             <div hidden={!photoMode}><PhotoSampler onSample={select} /></div>
-            {!photoMode && <div className="work-footer"><span>{colors.length ? "Нажмите на сектор, чтобы выбрать цвет" : "Сохраните свой цвет или выберите оттенок из исходного набора."}</span></div>}
+            {!photoMode && <div className="work-footer"><span>{canReorder ? "Нажмите на сектор, чтобы выбрать цвет, или перетащите его" : colors.length ? "Нажмите на сектор, чтобы выбрать цвет" : "Сохраните свой цвет или выберите оттенок из исходного набора."}</span></div>}
           </section>
           <aside className="sidebar">
             <section className="panel inspector" aria-labelledby="color-title">
@@ -120,14 +161,58 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
               </form>
               <div className="inspector-footer">
                 <span role="status">{message}</span>
-                {colors.includes(selected) && <button className="text-button" disabled={!ready || busy} onClick={() => void save(true)}>Удалить цвет</button>}
+                {selectedColor && <button className="text-button" disabled={!ready || busy} onClick={() => void save(true)}>Удалить цвет</button>}
               </div>
             </section>
             <section className="panel collection" aria-labelledby="collection-title">
               <div className="panel-heading"><h2 id="collection-title">Коллекция</h2><span className="count">{colors.length}</span></div>
+              {!photoMode && (
+                <div className="palette-sort">
+                  <label htmlFor="palette-sort">Сортировка на диске</label>
+                  <div className="sort-controls">
+                    <select id="palette-sort" value={order.mode} onChange={event => changeSort(event.target.value as SortMode)}>
+                      {Object.entries(sortLabels).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+                    </select>
+                    {order.mode === "random" && <button className="button" disabled={colors.length < 2}
+                      onClick={() => changeSort("random")}>Перемешать</button>}
+                  </div>
+                </div>
+              )}
               <div className="swatches">
-                {colors.map(color => <button key={color} aria-label={color} aria-pressed={selected === color}
-                  title={color} style={{ "--swatch": color } as CSSProperties} onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(color); }} onPointerLeave={() => setHovered(null)} onClick={() => select(color)} />)}
+                {paletteHex.map((color, index) => {
+                  const details = colorsByHex.get(color);
+                  return <button key={color} aria-label={color} aria-pressed={selected === color}
+                    title={[color, details?.note, details?.date].filter(Boolean).join(" · ")}
+                    style={{ "--swatch": color } as CSSProperties}
+                    draggable={!photoMode && canReorder}
+                    onDragStart={event => {
+                      draggedSwatch.current = color;
+                      event.dataTransfer.effectAllowed = "move";
+                      event.dataTransfer.setData("text/plain", color);
+                    }}
+                    onDragEnd={() => { draggedSwatch.current = undefined; }}
+                    onDragOver={event => {
+                      if (draggedSwatch.current) event.preventDefault();
+                    }}
+                    onDrop={event => {
+                      if (!draggedSwatch.current) return;
+                      event.preventDefault();
+                      reorder(draggedSwatch.current, color);
+                      draggedSwatch.current = undefined;
+                    }}
+                    onKeyDown={event => {
+                      if (photoMode || !canReorder || !event.altKey) return;
+                      const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+                      const target = paletteHex[index + offset];
+                      if (offset && target) {
+                        event.preventDefault();
+                        reorder(color, target);
+                      }
+                    }}
+                    onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(color); }}
+                    onPointerLeave={() => setHovered(null)}
+                    onClick={() => select(color)} />;
+                })}
                 {!colors.length && <p>Добавьте первый цвет в коллекцию.</p>}
               </div>
             </section>

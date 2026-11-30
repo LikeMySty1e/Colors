@@ -1,29 +1,36 @@
-import { useEffect, useRef, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type CSSProperties } from "react";
 
 const turn = 2 * Math.PI;
 const resolution = 30;
-const innerRing = 0.42;
+const waveIntensity = 1.5;
+const innerRing = 0.432;
 
 function wave(progress: number, time: number, index: number, count: number) {
   const seed = (index + 1) * 2.399963;
-  const speed = 0.62 + 0.17 * Math.sin(seed);
-  const phase = time * speed + seed;
-  const ripple = 0.55 * Math.sin(progress * 12 - phase)
-    + 0.30 * Math.sin(progress * 21 + phase * 0.71 + seed)
-    + 0.15 * Math.sin(progress * 34 - phase * 1.19 + seed * 2);
-  return Math.sin(progress * Math.PI) * ripple * Math.min(0.055, turn / count * 0.14);
+  const phase = time * (0.32 + 0.08 * Math.sin(seed)) + seed;
+  const ripple = 0.72 * Math.sin(progress * 10 - phase)
+    + 0.28 * Math.sin(progress * 18 + phase * 0.6 + seed);
+  const swellCycle = time * (0.21 + 0.035 * Math.cos(seed)) + seed * 1.8;
+  const swell = Math.pow(0.5 + 0.5 * Math.sin(swellCycle), 14);
+  const crest = Math.sin(progress * 6.5 - phase * 0.7);
+  const displacement = ripple * 0.022 + crest * swell * 0.085;
+  return Math.sin(progress * Math.PI) * displacement * waveIntensity * Math.min(1, turn / count / 0.55);
 }
 
-export default function PaletteDisk({ colors, selected, onSelect, onHover }: {
+export default function PaletteDisk({ colors, selected, onSelect, onHover, onReorder, children }: {
   colors: string[];
   selected: string;
   onSelect: (color: string) => void;
   onHover: (color: string | null) => void;
+  onReorder?: (source: string, target: string) => void;
+  children?: ReactNode;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const time = useRef(0);
   const pointer = useRef<{ x: number; y: number }>();
   const lastHovered = useRef<string | null>(null);
+  const drag = useRef<{ pointerId: number; color: string; x: number; y: number; moved: boolean }>();
+  const [dragPreview, setDragPreview] = useState<{ color: string; x: number; y: number }>();
   const count = colors.length;
 
   function sample(x: number, y: number, phase: number) {
@@ -59,7 +66,7 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover }: {
     function render(timestamp: number) {
       if (!canvas || !context || !canvas.width || !canvas.clientWidth) return;
       const radius = canvas.width / 2;
-      time.current = reducedMotion.matches ? 0 : timestamp / 1250;
+      time.current = reducedMotion.matches ? 0 : timestamp * waveIntensity / 1250;
 
       function trace(index: number, progress: number) {
         const length = radius * (innerRing + (1 - innerRing) * progress);
@@ -126,11 +133,26 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover }: {
 
   return (
     <div className="disk-rim">
-      <div className="disk" style={{ background: count === 1 ? colors[0] : undefined }}
+      <div className={onReorder ? "disk disk-reorderable" : "disk"}
+        style={{ background: count === 1 ? colors[0] : undefined }}
+        onPointerDown={event => {
+          if (!onReorder || event.button !== 0 || drag.current) return;
+          const point = pointAt(event);
+          const color = sample(point.x, point.y, time.current);
+          if (!color) return;
+          drag.current = { pointerId: event.pointerId, color, x: event.clientX, y: event.clientY, moved: false };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
         onPointerMove={event => {
+          const point = pointAt(event);
+          const current = drag.current;
+          if (current?.pointerId === event.pointerId) {
+            current.moved ||= Math.hypot(event.clientX - current.x, event.clientY - current.y) >= 6;
+            if (current.moved) setDragPreview({ color: current.color, ...point });
+          }
           if (event.pointerType === "touch") return;
-          pointer.current = pointAt(event);
-          const color = sample(pointer.current.x, pointer.current.y, time.current);
+          pointer.current = point;
+          const color = sample(point.x, point.y, time.current);
           if (color !== lastHovered.current) {
             lastHovered.current = color;
             onHover(color);
@@ -139,17 +161,35 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover }: {
         onPointerLeave={() => { pointer.current = undefined; lastHovered.current = null; onHover(null); }}
         onPointerUp={event => {
           if (event.button !== 0) return;
+          const current = drag.current;
+          if (current && current.pointerId !== event.pointerId) return;
+          drag.current = undefined;
+          setDragPreview(undefined);
           const point = pointAt(event);
           const color = sample(point.x, point.y, time.current);
-          if (color) onSelect(color);
+          if (current?.moved) {
+            if (color) onReorder?.(current.color, color);
+          } else if (current || color) onSelect(current?.color ?? color!);
+        }}
+        onLostPointerCapture={event => {
+          if (drag.current?.pointerId !== event.pointerId) return;
+          drag.current = undefined;
+          setDragPreview(undefined);
         }}>
         {count > 1 && <canvas className="disk-canvas" ref={canvasRef} aria-hidden="true" />}
-        <div className="disk-center">
-          {count > 0 ? <>
-            <span className="disk-chip" style={{ background: selected }} />
-            <strong>{selected}</strong>
-            <span className="disk-caption">Активный цвет</span>
-          </> : <span className="disk-caption">Палитра пуста</span>}
+        <div className="disk-grooves" aria-hidden="true" />
+        {dragPreview && <span className="disk-drag-preview" aria-hidden="true" style={{
+          background: dragPreview.color,
+          left: (dragPreview.x + 1) * 50 + "%",
+          top: (dragPreview.y + 1) * 50 + "%",
+        }} />}
+        <div className="disk-center" style={{ "--label-ink": selected } as CSSProperties}>
+          <div className="disk-spindle" aria-hidden="true" />
+          {children ?? (
+            <div className="disk-label-empty">
+              <strong>{count > 0 ? selected : "Палитра пуста"}</strong>
+            </div>
+          )}
         </div>
       </div>
     </div>
