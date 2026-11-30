@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { toHex } from "@/lib/colors";
+import { readCollectionPhoto, saveCollectionPhoto } from "@/lib/palette-db";
 import PhotoLoupe from "./PhotoLoupe";
 
 type Point = { x: number; y: number };
@@ -30,11 +31,16 @@ function centeredSample(canvas: HTMLCanvasElement, point: Point, radius: number)
   };
 }
 
-export default function PhotoSampler({ onSample }: { onSample: (color: string) => void }) {
+export default function PhotoSampler({ collectionId, enabled, onSample }: {
+  collectionId: string;
+  enabled: boolean;
+  onSample: (color: string) => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ point: Point; pointerId: number } | null>(null);
   const loadVersion = useRef(0);
-  const [photo, setPhoto] = useState<{ width: number; height: number }>();
+  const [photo, setPhoto] = useState<{ width: number; height: number; source: Blob; saved: boolean }>();
+  const [saving, setSaving] = useState(false);
   const [selection, setSelection] = useState<SampleBounds>();
   const [cursor, setCursor] = useState<Cursor>();
   const [size, setSize] = useState<SelectionSize>(0);
@@ -65,7 +71,7 @@ export default function PhotoSampler({ onSample }: { onSample: (color: string) =
     return () => canvas.removeEventListener("wheel", resizeSample);
   }, [photo]);
 
-  async function loadPhoto(file: File) {
+  const loadPhoto = useCallback(async (file: Blob, saved = false) => {
     const version = ++loadVersion.current;
     setError("");
     let bitmap: ImageBitmap | undefined;
@@ -82,11 +88,36 @@ export default function PhotoSampler({ onSample }: { onSample: (color: string) =
       setCursor(undefined);
       setSize(0);
       drag.current = null;
-      setPhoto({ width: bitmap.width, height: bitmap.height });
+      setPhoto({ width: bitmap.width, height: bitmap.height, source: file, saved });
     } catch {
       if (version === loadVersion.current) setError("Не удалось открыть изображение.");
     } finally {
       bitmap?.close();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || loadVersion.current) return;
+    let active = true;
+    void readCollectionPhoto(collectionId).then(file => {
+      if (active && file && !loadVersion.current) void loadPhoto(file, true);
+    }).catch(() => {
+      if (active && !loadVersion.current) setError("Не удалось прочитать фото коллекции.");
+    });
+    return () => { active = false; };
+  }, [collectionId, enabled, loadPhoto]);
+
+  async function savePhoto() {
+    if (!photo || photo.saved || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await saveCollectionPhoto(collectionId, photo.source);
+      setPhoto(current => current?.source === photo.source ? { ...current, saved: true } : current);
+    } catch {
+      setError("Не удалось сохранить фото коллекции.");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -158,14 +189,20 @@ export default function PhotoSampler({ onSample }: { onSample: (color: string) =
           <button type="button" aria-pressed={size === 0} onClick={() => { setSize(0); setSelection(undefined); }}>Пиксель</button>
           <button type="button" aria-pressed={size !== 0} onClick={() => { setSize("rectangle"); setSelection(undefined); }}>Область</button>
         </div>
-        <label className="button upload">
-          {photo ? "Заменить фото" : "Загрузить фото"}
-          <input type="file" accept="image/*" aria-label="Загрузить фото" onChange={event => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (file) void loadPhoto(file);
-          }} />
-        </label>
+        <div className="photo-actions">
+          <label className="button upload">
+            {photo ? "Заменить фото" : "Загрузить фото"}
+            <input type="file" accept="image/*" aria-label="Загрузить фото" onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void loadPhoto(file);
+            }} />
+          </label>
+          {photo && (photo.saved ? <span className="photo-saved" role="status">Фото сохранено</span> :
+            <button type="button" className="button" disabled={saving} onClick={() => void savePhoto()}>
+              {saving ? "Сохраняю фото…" : "Сохранить фото в коллекции"}
+            </button>)}
+        </div>
       </div>
       <div className="photo-stage">
         {!photo && <div className="photo-empty"><span aria-hidden="true">⊞</span><p>Загрузите изображение</p></div>}

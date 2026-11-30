@@ -67,6 +67,8 @@ export async function saveCollection(id: string, update: (collection: Collection
   }
 }
 
+const photoKey = (id: string) => "photo:" + id;
+
 export async function deleteCollection(id: string): Promise<{ collections: Collection[]; next: Collection }> {
   const database = await openDatabase();
   try {
@@ -81,9 +83,43 @@ export async function deleteCollection(id: string): Promise<{ collections: Colle
         const collections = previous.filter(collection => collection.id !== id);
         if (!collections.length) collections.push({ ...firstCollection, id: crypto.randomUUID() });
         result = { collections, next: collections[index] ?? collections[0] };
+        store.delete(photoKey(id));
         store.put(collections, "collections");
       };
       transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+export async function readCollectionPhoto(id: string): Promise<Blob | undefined> {
+  const database = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = database.transaction("palette").objectStore("palette").get(photoKey(id));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+export async function saveCollectionPhoto(id: string, photo: Blob): Promise<void> {
+  const database = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction("palette", "readwrite");
+      const store = transaction.objectStore("palette");
+      const request = store.get("collections");
+      request.onsuccess = () => {
+        const collections: Collection[] = request.result ?? [firstCollection];
+        if (collections.some(collection => collection.id === id)) store.put(photo, photoKey(id));
+        else transaction.abort();
+      };
+      transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
     });
   } finally {

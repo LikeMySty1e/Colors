@@ -523,3 +523,6 @@ h1, h2, p { margin: 0; }
   margin: 10px auto 4px;
   transform: none;
 }
+
+.photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.photo-saved { color: var(--muted); font-size: 12px; }

@@ -76,11 +76,11 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
       : [record, ...previous]);
   }
 
-  function activate(record: Collection) {
+  function activate(record: Collection, keepPhotoMode = false) {
     setActiveId(record.id);
     select(record.colors[0]?.hex ?? defaultColor);
     setHovered(null);
-    setPhotoMode(false);
+    if (!keepPhotoMode) setPhotoMode(false);
     try { localStorage.setItem("colors-studio:active-record", record.id); } catch { /* The active record remains available in memory. */ }
   }
 
@@ -210,7 +210,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   async function switchRecord(record: Collection) {
     if (record.id === activeId || switching.current) return;
     if (photoMode || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      activate(record);
+      activate(record, photoMode);
       return;
     }
     switching.current = true;
@@ -406,7 +406,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
               </PaletteDisk>
               </div>
             </div>
-            <div hidden={!photoMode}><PhotoSampler onSample={select} /></div>
+            <div hidden={!photoMode}><PhotoSampler key={activeId} collectionId={activeId} enabled={photoMode && ready} onSample={select} /></div>
             {!photoMode && <div className="work-footer"><span>{canReorder ? "Нажмите на сектор, чтобы выбрать цвет, или перетащите его" : colors.length ? "Нажмите на сектор, чтобы выбрать цвет" : "Выберите оттенок справа и сохраните его."}</span></div>}
           </section>
           <aside className="sidebar">
