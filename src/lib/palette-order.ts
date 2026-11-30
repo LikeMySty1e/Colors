@@ -10,12 +10,12 @@ export const sortLabels = {
 export type SortMode = keyof typeof sortLabels;
 export type PaletteOrder = { mode: SortMode; custom: string[]; random: string[] };
 
-const storageKey = "colors-studio:palette-order";
+const storageKey = (id: string) => "colors-studio:palette-order" + (id === "original" ? "" : ":" + id);
 export const initialOrder: PaletteOrder = { mode: "custom", custom: [], random: [] };
 
-export function readPaletteOrder(): PaletteOrder {
+export function readPaletteOrder(id: string): PaletteOrder {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    const saved = JSON.parse(localStorage.getItem(storageKey(id)) ?? "null");
     if (saved && Object.hasOwn(sortLabels, saved.mode) && Array.isArray(saved.custom) && Array.isArray(saved.random)) {
       return saved;
     }
@@ -25,9 +25,9 @@ export function readPaletteOrder(): PaletteOrder {
   return initialOrder;
 }
 
-export function storePaletteOrder(order: PaletteOrder) {
+export function storePaletteOrder(id: string, order: PaletteOrder) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(order));
+    localStorage.setItem(storageKey(id), JSON.stringify(order));
   } catch {
     // Keep the current order in memory.
   }

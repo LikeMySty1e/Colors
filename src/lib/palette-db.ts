@@ -1,12 +1,7 @@
-export type PaletteColor = {
-  hex: string;
-  note: string;
-  date: string;
-};
+export type PaletteColor = { hex: string; note: string; date: string };
+export type Collection = { id: string; name: string; colors: PaletteColor[] };
 
-type PaletteChange =
-  | { type: "add" | "remove"; hex: string }
-  | { type: "details"; color: PaletteColor };
+export const firstCollection: Collection = { id: "original", name: "Моя коллекция", colors: [] };
 
 const demoColors = new Set([
   "#FF786F", "#F8AB67", "#F1D48A", "#A6CA91",
@@ -15,20 +10,17 @@ const demoColors = new Set([
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("colors-studio", 3);
+    const request = indexedDB.open("colors-studio", 4);
     request.onupgradeneeded = event => {
-      if (event.oldVersion === 0) {
-        request.result.createObjectStore("palette");
-        return;
-      }
-      const store = request.transaction!.objectStore("palette");
-      const saved = store.get("colors");
-      saved.onsuccess = () => {
-        const previous: string[] = saved.result ?? [];
-        const colors = previous
-          .filter(hex => event.oldVersion !== 1 || !demoColors.has(hex))
-          .map(hex => ({ hex, note: "", date: "" }));
-        store.put(colors, "colors");
+      const database = request.result;
+      const store = event.oldVersion ? request.transaction!.objectStore("palette") : database.createObjectStore("palette");
+      const previous = store.get("colors");
+      previous.onsuccess = () => {
+        const saved: (string | PaletteColor)[] = previous.result ?? [];
+        const colors = saved
+          .filter(color => event.oldVersion !== 1 || typeof color !== "string" || !demoColors.has(color))
+          .map(color => typeof color === "string" ? { hex: color, note: "", date: "" } : color);
+        store.put([{ ...firstCollection, colors }], "collections");
       };
     };
     request.onsuccess = () => resolve(request.result);
@@ -36,12 +28,12 @@ function openDatabase() {
   });
 }
 
-export async function readPalette(): Promise<PaletteColor[]> {
+export async function readCollections(): Promise<Collection[]> {
   const database = await openDatabase();
   try {
     return await new Promise((resolve, reject) => {
-      const request = database.transaction("palette").objectStore("palette").get("colors");
-      request.onsuccess = () => resolve(request.result ?? []);
+      const request = database.transaction("palette").objectStore("palette").get("collections");
+      request.onsuccess = () => resolve(request.result ?? [firstCollection]);
       request.onerror = () => reject(request.error);
     });
   } finally {
@@ -49,32 +41,25 @@ export async function readPalette(): Promise<PaletteColor[]> {
   }
 }
 
-export async function changePalette(change: PaletteChange): Promise<PaletteColor[]> {
+export async function saveCollection(id: string, update: (collection: Collection) => Collection, create?: Collection): Promise<Collection> {
   const database = await openDatabase();
   try {
     return await new Promise((resolve, reject) => {
       const transaction = database.transaction("palette", "readwrite");
       const store = transaction.objectStore("palette");
-      const request = store.get("colors");
-      let colors: PaletteColor[];
+      const request = store.get("collections");
+      let result: Collection;
       request.onsuccess = () => {
-        const current: PaletteColor[] = request.result ?? [];
-        switch (change.type) {
-          case "add":
-            colors = current.some(color => color.hex === change.hex)
-              ? current
-              : [...current, { hex: change.hex, note: "", date: "" }];
-            break;
-          case "remove":
-            colors = current.filter(color => color.hex !== change.hex);
-            break;
-          case "details":
-            colors = current.map(color => color.hex === change.color.hex ? change.color : color);
-            break;
+        const collections: Collection[] = request.result ?? [firstCollection];
+        const existing = collections.find(collection => collection.id === id);
+        if (!existing && !create) {
+          transaction.abort();
+          return;
         }
-        store.put(colors, "colors");
+        result = existing ? update(existing) : create!;
+        store.put(existing ? collections.map(collection => collection.id === id ? result : collection) : [...collections, result], "collections");
       };
-      transaction.oncomplete = () => resolve(colors);
+      transaction.oncomplete = () => resolve(result);
       transaction.onabort = () => reject(transaction.error);
     });
   } finally {

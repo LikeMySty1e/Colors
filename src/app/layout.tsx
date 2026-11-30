@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Colors — Цветовая студия",
+  title: "Waxes and Colors",
   description: "Собирайте палитры и извлекайте оттенки из фотографий.",
 };
 

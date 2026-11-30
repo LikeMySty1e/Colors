@@ -34,13 +34,13 @@ export default function ColorDetails({ color, onSave }: {
   return (
     <div className="color-details" role="group" aria-label={"Этикетка " + color.hex}>
       <div className="label-top">
-        <strong>{color.hex}</strong>
         <textarea aria-label="Подпись" rows={2} maxLength={500}
           value={draft.note} onChange={event => update({ note: event.target.value })} />
       </div>
       <div className="label-bottom">
         <input aria-label="Дата" type="date" value={draft.date}
           onInput={event => update({ date: event.currentTarget.value })} />
+        <strong className="label-hex">{color.hex}</strong>
       </div>
     </div>
   );

@@ -1,18 +1,3 @@
-import originalColors from "@/data/colors.json";
-
-const namedColors: Record<string, string> = {
-  green: "#008000",
-  red: "#FF0000",
-  grey: "#808080",
-  pink: "#FFC0CB",
-  purple: "#800080",
-};
-
-export const referenceColors = originalColors.map(value => ({
-  label: value,
-  hex: namedColors[value] ?? value.toUpperCase(),
-}));
-
 export const defaultColor = "#A069E7";
 export function normalizeHex(value: string) {
   const digits = value.trim().replace(/^#/, "");

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type CSSProperties } from "react";
 
 const turn = 2 * Math.PI;
 const resolution = 30;
@@ -17,12 +17,13 @@ function wave(progress: number, time: number, index: number, count: number) {
   return Math.sin(progress * Math.PI) * displacement * waveIntensity * Math.min(1, turn / count / 0.55);
 }
 
-export default function PaletteDisk({ colors, selected, onSelect, onHover, onReorder, children }: {
+export default function PaletteDisk({ colors, selected, onSelect, onHover, onReorder, label, children }: {
   colors: string[];
   selected: string;
   onSelect: (color: string) => void;
   onHover: (color: string | null) => void;
   onReorder?: (source: string, target: string) => void;
+  label: ReactNode;
   children?: ReactNode;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -54,7 +55,7 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover, onReo
     hoverRef.current = onHover;
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context || count < 2) return;
@@ -109,11 +110,13 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover, onReo
       if (!reducedMotion.matches && canvas!.clientWidth) frame = requestAnimationFrame(tick);
     }
 
-    const resize = new ResizeObserver(() => {
-      const size = Math.round(canvas.clientWidth * Math.min(window.devicePixelRatio, 2));
-      if (size) canvas.width = canvas.height = size;
+    function resizeCanvas() {
+      const size = Math.round(canvas!.clientWidth * Math.min(window.devicePixelRatio, 2));
+      if (size && canvas && canvas.width !== size) canvas.width = canvas.height = size;
       updateAnimation();
-    });
+    }
+    resizeCanvas();
+    const resize = new ResizeObserver(resizeCanvas);
     resize.observe(canvas);
     reducedMotion.addEventListener("change", updateAnimation);
     return () => {
@@ -185,6 +188,7 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover, onReo
         }} />}
         <div className="disk-center" style={{ "--label-ink": selected } as CSSProperties}>
           <div className="disk-spindle" aria-hidden="true" />
+          {label}
           {children ?? (
             <div className="disk-label-empty">
               <strong>{count > 0 ? selected : "Палитра пуста"}</strong>
