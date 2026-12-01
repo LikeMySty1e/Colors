@@ -17,8 +17,10 @@ function wave(progress: number, time: number, index: number, count: number) {
   return Math.sin(progress * Math.PI) * displacement * waveIntensity * Math.min(1, turn / count / 0.55);
 }
 
-export default function PaletteDisk({ colors, selected, onSelect, onHover, onReorder, label, children }: {
+export default function PaletteDisk({ colors, playing, rpm, selected, onSelect, onHover, onReorder, label, children }: {
   colors: string[];
+  playing: boolean;
+  rpm: number;
   selected: string;
   onSelect: (color: string) => void;
   onHover: (color: string | null) => void;
@@ -28,6 +30,13 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover, onReo
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const time = useRef(0);
+  const groovesRef = useRef<HTMLDivElement>(null);
+  const rotation = useRef(0);
+  const velocity = useRef(0);
+  const playback = useRef({ playing, rpm });
+  useLayoutEffect(() => {
+    playback.current = { playing, rpm };
+  }, [playing, rpm]);
   const pointer = useRef<{ x: number; y: number }>();
   const lastHovered = useRef<string | null>(null);
   const drag = useRef<{ pointerId: number; color: string; x: number; y: number; moved: boolean }>();
@@ -38,7 +47,7 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover, onReo
     const radius = Math.hypot(x, y);
     if (!count || radius > 1 || radius < innerRing) return null;
     if (count === 1) return colors[0];
-    const angle = (Math.atan2(y, x) + Math.PI / 2 + turn) % turn;
+    const angle = (Math.atan2(y, x) + Math.PI / 2 - rotation.current + 2 * turn) % turn;
     const step = turn / count;
     const progress = (radius - innerRing) / (1 - innerRing);
     let index = Math.floor(angle / step);
@@ -58,20 +67,31 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover, onReo
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
-    if (!canvas || !context || count < 2) return;
+    if (!canvas || !context || !count) return;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const step = turn / count;
     let frame = 0;
+    let lastTimestamp: number | undefined;
 
 
     function render(timestamp: number) {
       if (!canvas || !context || !canvas.width || !canvas.clientWidth) return;
       const radius = canvas.width / 2;
+      const elapsed = lastTimestamp === undefined ? 0 : Math.min(50, Math.max(0, timestamp - lastTimestamp));
+      lastTimestamp = timestamp;
       time.current = reducedMotion.matches ? 0 : timestamp * waveIntensity / 1250;
+
+      const target = playback.current.playing && !drag.current ? playback.current.rpm * turn / 60000 : 0;
+      if (!reducedMotion.matches) {
+        velocity.current += (target - velocity.current) * (1 - Math.exp(-elapsed / 140));
+        if (drag.current || Math.abs(velocity.current) < .00001) velocity.current = 0;
+        rotation.current = (rotation.current + velocity.current * elapsed) % turn;
+      }
+      if (groovesRef.current) groovesRef.current.style.transform = "rotate(" + rotation.current + "rad)";
 
       function trace(index: number, progress: number) {
         const length = radius * (innerRing + (1 - innerRing) * progress);
-        const angle = index * step - Math.PI / 2 + wave(progress, time.current, index % count, count);
+        const angle = index * step - Math.PI / 2 + rotation.current + wave(progress, time.current, index % count, count);
         context!.lineTo(radius + Math.cos(angle) * length, radius + Math.sin(angle) * length);
       }
 
@@ -81,7 +101,7 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover, onReo
       context.arc(radius, radius, radius, 0, turn);
       context.fill();
       colors.forEach((color, index) => {
-        const start = index * step - Math.PI / 2;
+        const start = index * step - Math.PI / 2 + rotation.current;
         context.beginPath();
         for (let point = 0; point <= resolution; point++) trace(index, point / resolution);
         context.arc(radius, radius, radius, start, start + step);
@@ -179,8 +199,8 @@ export default function PaletteDisk({ colors, selected, onSelect, onHover, onReo
           drag.current = undefined;
           setDragPreview(undefined);
         }}>
-        {count > 1 && <canvas className="disk-canvas" ref={canvasRef} aria-hidden="true" />}
-        <div className="disk-grooves" aria-hidden="true" />
+        {count > 0 && <canvas className="disk-canvas" ref={canvasRef} aria-hidden="true" />}
+        <div className="disk-grooves" ref={groovesRef} aria-hidden="true" />
         {dragPreview && <span className="disk-drag-preview" aria-hidden="true" style={{
           background: dragPreview.color,
           left: (dragPreview.x + 1) * 50 + "%",

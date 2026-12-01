@@ -12,6 +12,7 @@ import PhotoSampler from "./PhotoSampler";
 import RecordLabel from "./RecordLabel";
 import RecordShelf from "./RecordShelf";
 import RecordThumbnail from "./RecordThumbnail";
+import TurntableControls, { recordSpeeds, TurntableRivets } from "./TurntableControls";
 
 type ShelfForeground = { frame: CSSProperties; records: { id: string; style: CSSProperties }[] };
 
@@ -30,6 +31,8 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   const colors = active.colors;
   const [selected, setSelected] = useState(defaultColor);
   const [draft, setDraft] = useState(defaultColor);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(0);
   const [photoMode, setPhotoMode] = useState(initialPhotoMode);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,6 +58,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
       setOrders(Object.fromEntries(saved.map(collection => [collection.id, readPaletteOrder(collection.id)])));
       setCollections(saved);
       setActiveId(record.id);
+    setPlaying(false);
       setSelected(record.colors[0]?.hex ?? defaultColor);
       setDraft(record.colors[0]?.hex ?? defaultColor);
       setReady(true);
@@ -78,6 +82,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
 
   function activate(record: Collection, keepPhotoMode = false) {
     setActiveId(record.id);
+    setPlaying(false);
     select(record.colors[0]?.hex ?? defaultColor);
     setHovered(null);
     if (!keepPhotoMode) setPhotoMode(false);
@@ -330,6 +335,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
             : [...record.colors, { hex: color, note: "", date: "" }],
       })));
       if (!remove) select(color);
+      else if (colors.length === 1) setPlaying(false);
       setMessage(remove ? "Цвет удалён" : colors.some(item => item.hex === color) ? "Цвет уже в палитре" : "Цвет сохранён");
     } catch {
       setMessage("Не удалось обновить палитру.");
@@ -392,26 +398,34 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
               const record = collections.find(collection => collection.id === id);
               if (record) void switchRecord(record);
             }} />
-          <section className={phase ? "panel work-panel record-transferring" : "panel work-panel"} aria-labelledby="work-title">
-            <div className="panel-heading">
-              <h2 id="work-title">{photoMode ? "Цвет из фото" : "Круговая палитра"}</h2>
-              {!photoMode && <span className="count" aria-label="Цветов в палитре">{colors.length}</span>}
-            </div>
-            <div hidden={photoMode} className="disk-stage">
-              <div className="disk-grid" aria-hidden="true" />
-              <div className="record-motion" ref={recordMotion}>
-              <PaletteDisk key={activeId} colors={paletteHex} selected={selected} onSelect={select} onHover={setHovered} onReorder={canReorder ? reorder : undefined}
-                label={<RecordLabel name={active.name} onRename={name => void renameRecord(name)} />}>
-                {selectedColor && <ColorDetails key={selectedColor.hex} color={selectedColor} onSave={saveDetails} />}
-              </PaletteDisk>
+          <div className="work-area">
+            <section className={["work-panel", photoMode && "panel", phase && "record-transferring"].filter(Boolean).join(" ")}
+              aria-label={photoMode ? "Цвет из фото" : "Проигрыватель"}>
+              {photoMode && <div className="panel-heading"><h2>Цвет из фото</h2></div>}
+              <div hidden={photoMode} className="disk-stage">
+                <div className="disk-grid" aria-hidden="true" />
+                <TurntableRivets />
+                <div className="turntable-arm" hidden aria-hidden="true"><i /><span /></div>
+                <div className="record-motion" ref={recordMotion}>
+                  <PaletteDisk key={activeId} playing={playing && !phase && !photoMode} rpm={recordSpeeds[speed]} colors={paletteHex} selected={selected} onSelect={select} onHover={setHovered} onReorder={canReorder ? reorder : undefined}
+                    label={<RecordLabel name={active.name} onRename={name => void renameRecord(name)} />}>
+                    {selectedColor && <ColorDetails key={selectedColor.hex} color={selectedColor} onSave={saveDetails} />}
+                  </PaletteDisk>
+                </div>
+                <TurntableControls playing={playing && colors.length > 0} speed={speed} disabled={!colors.length || Boolean(phase)}
+                  onToggle={() => setPlaying(current => !current)} onSpeed={setSpeed} />
               </div>
-            </div>
-            <div hidden={!photoMode}><PhotoSampler key={activeId} collectionId={activeId} enabled={photoMode && ready} onSample={select} /></div>
+              <div hidden={!photoMode}><PhotoSampler key={activeId} collectionId={activeId} enabled={photoMode && ready} onSample={select} /></div>
+            </section>
             {!photoMode && <div className="work-footer"><span>{canReorder ? "Нажмите на сектор, чтобы выбрать цвет, или перетащите его" : colors.length ? "Нажмите на сектор, чтобы выбрать цвет" : "Выберите оттенок справа и сохраните его."}</span></div>}
-          </section>
+          </div>
           <aside className="sidebar">
             <section className="panel inspector" aria-labelledby="color-title">
-              <div className="panel-heading"><h2 id="color-title">Активный цвет</h2></div>
+              <div className="panel-heading">
+                <h2 id="color-title">Активный цвет</h2>
+                {selectedColor && <button type="button" className="text-button heading-action"
+                  disabled={!ready || busy} onClick={() => void save(true)}>Удалить цвет</button>}
+              </div>
               <div className="color-preview" style={{ background: selected }} />
               <div className="color-values">
                 <div><span>HEX</span><strong>{selected}</strong></div>
@@ -434,15 +448,14 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
               </form>
               <div className="inspector-footer">
                 <span role="status">{message}</span>
-                {selectedColor && <button className="text-button" disabled={!ready || busy} onClick={() => void save(true)}>Удалить цвет</button>}
               </div>
             </section>
             <section className="panel collection" aria-labelledby="collection-title">
               <div className="panel-heading">
                 <h2 id="collection-title">Коллекция</h2><span className="count">{colors.length}</span>
+                <button type="button" className="text-button heading-action" disabled={!ready || busy || Boolean(phase)}
+                  onClick={() => void removeRecord()}>Удалить коллекцию</button>
               </div>
-              <button type="button" className="text-button delete-record" disabled={!ready || busy || Boolean(phase)}
-                onClick={() => void removeRecord()}>Удалить коллекцию</button>
               {!photoMode && (
                 <div className="palette-sort">
                   <label htmlFor="palette-sort">Сортировка на диске</label>
