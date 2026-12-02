@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { toHex } from "@/lib/colors";
 import { readCollectionPhoto, saveCollectionPhoto } from "@/lib/palette-db";
+import { contrastColors } from "@/lib/photo-contrast";
 import PhotoLoupe from "./PhotoLoupe";
 
 type Point = { x: number; y: number };
@@ -31,9 +32,11 @@ function centeredSample(canvas: HTMLCanvasElement, point: Point, radius: number)
   };
 }
 
-export default function PhotoSampler({ collectionId, enabled, onSample }: {
+export default function PhotoSampler({ collectionId, enabled, busy, onSample, onCreateCollection }: {
   collectionId: string;
   enabled: boolean;
+  busy: boolean;
+  onCreateCollection: (colors: string[], photo: Blob) => void;
   onSample: (color: string) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -106,6 +109,18 @@ export default function PhotoSampler({ collectionId, enabled, onSample }: {
     });
     return () => { active = false; };
   }, [collectionId, enabled, loadPhoto]);
+
+  function createContrastCollection() {
+    const canvas = canvasRef.current;
+    if (!canvas || !photo || busy) return;
+    try {
+      const colors = contrastColors(canvas);
+      if (colors.length) onCreateCollection(colors, photo.source);
+      else setError("В выбранном фото не найдено видимых цветов.");
+    } catch {
+      setError("Не удалось получить цвета из фото.");
+    }
+  }
 
   async function savePhoto() {
     if (!photo || photo.saved || saving) return;
@@ -198,6 +213,9 @@ export default function PhotoSampler({ collectionId, enabled, onSample }: {
               if (file) void loadPhoto(file);
             }} />
           </label>
+          {photo && <button type="button" className="button" disabled={busy} onClick={createContrastCollection}>
+            Создать контрастную коллекцию
+          </button>}
           {photo && (photo.saved ? <span className="photo-saved" role="status">Фото сохранено</span> :
             <button type="button" className="button" disabled={saving} onClick={() => void savePhoto()}>
               {saving ? "Сохраняю фото…" : "Сохранить фото в коллекции"}

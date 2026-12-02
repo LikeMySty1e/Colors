@@ -1,5 +1,5 @@
 export type PaletteColor = { hex: string; note: string; date: string };
-export type Collection = { id: string; name: string; colors: PaletteColor[] };
+export type Collection = { id: string; name: string; colors: PaletteColor[]; spotifyTrackId?: string };
 
 export const firstCollection: Collection = { id: "original", name: "Моя коллекция", colors: [] };
 
@@ -41,7 +41,7 @@ export async function readCollections(): Promise<Collection[]> {
   }
 }
 
-export async function saveCollection(id: string, update: (collection: Collection) => Collection, create?: Collection): Promise<Collection> {
+export async function saveCollection(id: string, update: (collection: Collection) => Collection, create?: Collection, photo?: Blob): Promise<Collection> {
   const database = await openDatabase();
   try {
     return await new Promise((resolve, reject) => {
@@ -57,6 +57,7 @@ export async function saveCollection(id: string, update: (collection: Collection
           return;
         }
         result = existing ? update(existing) : create!;
+        if (!existing && photo) store.put(photo, photoKey(id));
         store.put(existing ? collections.map(collection => collection.id === id ? result : collection) : [result, ...collections], "collections");
       };
       transaction.oncomplete = () => resolve(result);

@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type CSSProperties } from "react";
+import { toRgb } from "@/lib/colors";
 
 const turn = 2 * Math.PI;
 const resolution = 30;
 const waveIntensity = 1.5;
 const innerRing = 0.432;
+export const sortSpinDuration = 2000;
+const sortSpinBoost = 560 * turn / 60000;
 
 function wave(progress: number, time: number, index: number, count: number) {
   const seed = (index + 1) * 2.399963;
@@ -17,10 +20,11 @@ function wave(progress: number, time: number, index: number, count: number) {
   return Math.sin(progress * Math.PI) * displacement * waveIntensity * Math.min(1, turn / count / 0.55);
 }
 
-export default function PaletteDisk({ colors, playing, rpm, selected, onSelect, onHover, onReorder, label, children }: {
+export default function PaletteDisk({ colors, playing, rpm, sortSpinStartedAt, selected, onSelect, onHover, onReorder, label, children }: {
   colors: string[];
   playing: boolean;
   rpm: number;
+  sortSpinStartedAt?: number;
   selected: string;
   onSelect: (color: string) => void;
   onHover: (color: string | null) => void;
@@ -30,13 +34,12 @@ export default function PaletteDisk({ colors, playing, rpm, selected, onSelect, 
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const time = useRef(0);
-  const groovesRef = useRef<HTMLDivElement>(null);
   const rotation = useRef(0);
   const velocity = useRef(0);
-  const playback = useRef({ playing, rpm });
+  const playback = useRef({ playing, rpm, sortSpinStartedAt });
   useLayoutEffect(() => {
-    playback.current = { playing, rpm };
-  }, [playing, rpm]);
+    playback.current = { playing, rpm, sortSpinStartedAt };
+  }, [playing, rpm, sortSpinStartedAt]);
   const pointer = useRef<{ x: number; y: number }>();
   const lastHovered = useRef<string | null>(null);
   const drag = useRef<{ pointerId: number; color: string; x: number; y: number; moved: boolean }>();
@@ -70,6 +73,8 @@ export default function PaletteDisk({ colors, playing, rpm, selected, onSelect, 
     if (!canvas || !context || !count) return;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const step = turn / count;
+    const mixedColor = colors.reduce((sum, color) => toRgb(color).map((channel, index) => sum[index] + channel), [0, 0, 0])
+      .map(channel => Math.round(channel / count)).join(", ");
     let frame = 0;
     let lastTimestamp: number | undefined;
 
@@ -81,13 +86,15 @@ export default function PaletteDisk({ colors, playing, rpm, selected, onSelect, 
       lastTimestamp = timestamp;
       time.current = reducedMotion.matches ? 0 : timestamp * waveIntensity / 1250;
 
-      const target = playback.current.playing && !drag.current ? playback.current.rpm * turn / 60000 : 0;
+      const { playing, rpm, sortSpinStartedAt } = playback.current;
+      const target = playing && !drag.current ? rpm * turn / 60000 : 0;
+      const spinProgress = sortSpinStartedAt === undefined ? 0 : Math.min(1, Math.max(0, (timestamp - sortSpinStartedAt) / sortSpinDuration));
+      const spin = reducedMotion.matches ? 0 : Math.sin(spinProgress * Math.PI) ** 2;
       if (!reducedMotion.matches) {
         velocity.current += (target - velocity.current) * (1 - Math.exp(-elapsed / 140));
         if (drag.current || Math.abs(velocity.current) < .00001) velocity.current = 0;
-        rotation.current = (rotation.current + velocity.current * elapsed) % turn;
+        rotation.current = (rotation.current + (velocity.current + sortSpinBoost * spin) * elapsed) % turn;
       }
-      if (groovesRef.current) groovesRef.current.style.transform = "rotate(" + rotation.current + "rad)";
 
       function trace(index: number, progress: number) {
         const length = radius * (innerRing + (1 - innerRing) * progress);
@@ -110,6 +117,13 @@ export default function PaletteDisk({ colors, playing, rpm, selected, onSelect, 
         context.fillStyle = color;
         context.fill();
       });
+      if (spin > .5) {
+        // Blend the sectors near peak speed to mimic the blur of a rapidly spinning record.
+        context.fillStyle = `rgba(${mixedColor}, ${Math.min(1, (spin - .5) * 2.08) ** 2})`;
+        context.beginPath();
+        context.arc(radius, radius, radius, 0, turn);
+        context.fill();
+      }
       if (pointer.current) {
         const next = sampleRef.current(pointer.current.x, pointer.current.y, time.current);
         if (next !== lastHovered.current) {
@@ -155,66 +169,64 @@ export default function PaletteDisk({ colors, playing, rpm, selected, onSelect, 
   }
 
   return (
-    <div className="disk-rim">
-      <div className={onReorder ? "disk disk-reorderable" : "disk"}
-        style={{ background: count === 1 ? colors[0] : undefined }}
-        onPointerDown={event => {
-          if (!onReorder || event.button !== 0 || drag.current) return;
-          const point = pointAt(event);
-          const color = sample(point.x, point.y, time.current);
-          if (!color) return;
-          drag.current = { pointerId: event.pointerId, color, x: event.clientX, y: event.clientY, moved: false };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={event => {
-          const point = pointAt(event);
-          const current = drag.current;
-          if (current?.pointerId === event.pointerId) {
-            current.moved ||= Math.hypot(event.clientX - current.x, event.clientY - current.y) >= 6;
-            if (current.moved) setDragPreview({ color: current.color, ...point });
-          }
-          if (event.pointerType === "touch") return;
-          pointer.current = point;
-          const color = sample(point.x, point.y, time.current);
-          if (color !== lastHovered.current) {
-            lastHovered.current = color;
-            onHover(color);
-          }
-        }}
-        onPointerLeave={() => { pointer.current = undefined; lastHovered.current = null; onHover(null); }}
-        onPointerUp={event => {
-          if (event.button !== 0) return;
-          const current = drag.current;
-          if (current && current.pointerId !== event.pointerId) return;
-          drag.current = undefined;
-          setDragPreview(undefined);
-          const point = pointAt(event);
-          const color = sample(point.x, point.y, time.current);
-          if (current?.moved) {
-            if (color) onReorder?.(current.color, color);
-          } else if (current || color) onSelect(current?.color ?? color!);
-        }}
-        onLostPointerCapture={event => {
-          if (drag.current?.pointerId !== event.pointerId) return;
-          drag.current = undefined;
-          setDragPreview(undefined);
-        }}>
-        {count > 0 && <canvas className="disk-canvas" ref={canvasRef} aria-hidden="true" />}
-        <div className="disk-grooves" ref={groovesRef} aria-hidden="true" />
-        {dragPreview && <span className="disk-drag-preview" aria-hidden="true" style={{
-          background: dragPreview.color,
-          left: (dragPreview.x + 1) * 50 + "%",
-          top: (dragPreview.y + 1) * 50 + "%",
-        }} />}
-        <div className="disk-center" style={{ "--label-ink": selected } as CSSProperties}>
-          <div className="disk-spindle" aria-hidden="true" />
-          {label}
-          {children ?? (
-            <div className="disk-label-empty">
-              <strong>{count > 0 ? selected : "Палитра пуста"}</strong>
-            </div>
-          )}
-        </div>
+    <div className={onReorder ? "disk disk-reorderable" : "disk"}
+      style={{ background: count === 1 ? colors[0] : undefined }}
+      onPointerDown={event => {
+        if (!onReorder || event.button !== 0 || drag.current) return;
+        const point = pointAt(event);
+        const color = sample(point.x, point.y, time.current);
+        if (!color) return;
+        drag.current = { pointerId: event.pointerId, color, x: event.clientX, y: event.clientY, moved: false };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={event => {
+        const point = pointAt(event);
+        const current = drag.current;
+        if (current?.pointerId === event.pointerId) {
+          current.moved ||= Math.hypot(event.clientX - current.x, event.clientY - current.y) >= 6;
+          if (current.moved) setDragPreview({ color: current.color, ...point });
+        }
+        if (event.pointerType === "touch") return;
+        pointer.current = point;
+        const color = sample(point.x, point.y, time.current);
+        if (color !== lastHovered.current) {
+          lastHovered.current = color;
+          onHover(color);
+        }
+      }}
+      onPointerLeave={() => { pointer.current = undefined; lastHovered.current = null; onHover(null); }}
+      onPointerUp={event => {
+        if (event.button !== 0) return;
+        const current = drag.current;
+        if (current && current.pointerId !== event.pointerId) return;
+        drag.current = undefined;
+        setDragPreview(undefined);
+        const point = pointAt(event);
+        const color = sample(point.x, point.y, time.current);
+        if (current?.moved) {
+          if (color) onReorder?.(current.color, color);
+        } else if (current || color) onSelect(current?.color ?? color!);
+      }}
+      onLostPointerCapture={event => {
+        if (drag.current?.pointerId !== event.pointerId) return;
+        drag.current = undefined;
+        setDragPreview(undefined);
+      }}>
+      {count > 0 && <canvas className="disk-canvas" ref={canvasRef} aria-hidden="true" />}
+      <div className="disk-grooves" aria-hidden="true" />
+      {dragPreview && <span className="disk-drag-preview" aria-hidden="true" style={{
+        background: dragPreview.color,
+        left: (dragPreview.x + 1) * 50 + "%",
+        top: (dragPreview.y + 1) * 50 + "%",
+      }} />}
+      <div className="disk-center" style={{ "--label-ink": selected } as CSSProperties}>
+        <div className="disk-spindle" aria-hidden="true" />
+        {label}
+        {children ?? (
+          <div className="disk-label-empty">
+            <strong>{count > 0 ? selected : "Палитра пуста"}</strong>
+          </div>
+        )}
       </div>
     </div>
   );
