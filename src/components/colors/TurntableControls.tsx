@@ -131,8 +131,9 @@ export function TurntableRivets() {
   );
 }
 
-export default function TurntableControls({ playing, speed, disabled, onToggle, onSpeed }: {
+export default function TurntableControls({ playing, starting, speed, disabled, onToggle, onSpeed }: {
   playing: boolean;
+  starting: boolean;
   speed: number;
   disabled: boolean;
   onToggle: () => void;
@@ -141,7 +142,7 @@ export default function TurntableControls({ playing, speed, disabled, onToggle, 
   const surfaceId = useId();
   return (
     <div className="turntable-controls" role="group" aria-label="Управление проигрывателем">
-      <button type="button" className="turntable-start" aria-label={playing ? "Остановить пластинку" : "Запустить пластинку"}
+      <button type="button" className="turntable-start" aria-label={starting ? "Отменить запуск" : playing ? "Остановить пластинку" : "Запустить пластинку"}
         aria-pressed={playing} disabled={disabled} onClick={onToggle}>
         <svg className="turntable-key" viewBox="0 0 54 54" fill="none" aria-hidden="true" focusable="false">
           <defs>
@@ -150,11 +151,8 @@ export default function TurntableControls({ playing, speed, disabled, onToggle, 
               <stop offset="1" stopColor="#25252e" />
             </linearGradient>
           </defs>
-          <circle cx="27" cy="28" r="25" fill="#101116" stroke="#4c4956" />
-          <circle cx="27" cy="28" r="21" fill="#121217" />
-          <circle cx="27" cy="25.5" r="20" fill={`url(#${surfaceId}key)`} stroke="#62606e" />
-          <path d="M9 22a18.5 18.5 0 0 1 15-14" stroke="#a8a4b1" strokeOpacity=".45" strokeLinecap="round" />
-          {playing
+          <circle cx="27" cy="27" r="25" fill={`url(#${surfaceId}key)`} />
+          {playing || starting
             ? <rect x="22" y="22" width="10" height="10" rx="1.5" fill="currentColor" />
             : <path d="M23 20.5 34 27 23 33.5Z" fill="currentColor" />}
           <circle className="turntable-led" cx="27" cy="42" r="2" />
@@ -165,19 +163,16 @@ export default function TurntableControls({ playing, speed, disabled, onToggle, 
         <svg className="turntable-dial" viewBox="0 0 100 100" fill="none" aria-hidden="true" focusable="false">
           <defs>
             <linearGradient id={surfaceId + "dial"} x2=".35" y2="1" gradientUnits="objectBoundingBox">
-              <stop stopColor="#474550" />
-              <stop offset="1" stopColor="#292832" />
+              <stop stopColor="#eeebe2" />
+              <stop offset=".46" stopColor="#b9b8b2" />
+              <stop offset="1" stopColor="#787a76" />
             </linearGradient>
           </defs>
-          <circle cx="50" cy="51.5" r="47" fill="#0e0f14" stroke="#494752" />
-          <circle cx="50" cy="49" r="46" fill="#191a20" stroke="#595762" />
+          <circle cx="50" cy="50" r="48" fill="#191a20" />
           <path d="M13 32l5 2.5M50 8v6m37 18-5 2.5" stroke="#85818f" strokeWidth="2" strokeLinecap="round" />
-          <circle cx="50" cy="54" r="32" fill="#111117" stroke="#111116" strokeWidth="2" />
-          <circle cx="50" cy="50" r="32" fill={`url(#${surfaceId}dial)`} stroke="#656272" strokeWidth="1.5" />
-          <circle cx="50" cy="50" r="26" stroke="#202027" />
-          <path d="M21 45a29 29 0 0 1 25-24" stroke="#a5a2af" strokeOpacity=".44" strokeLinecap="round" />
+          <circle cx="50" cy="50" r="32" fill={`url(#${surfaceId}dial)`} />
           <path className="turntable-dial-marker" data-speed={speed} d="M50 25v10"
-            stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+            stroke="#2b2c2a" strokeWidth="3" strokeLinecap="round" />
         </svg>
         <span className="turntable-speed-text">
           Скорость

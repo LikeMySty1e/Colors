@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type CSSProperties, type MutableRefObject } from "react";
 import { toRgb } from "@/lib/colors";
+import type { DeckProjection } from "./TurntableScene";
 
 const turn = 2 * Math.PI;
 const resolution = 30;
@@ -20,7 +21,7 @@ function wave(progress: number, time: number, index: number, count: number) {
   return Math.sin(progress * Math.PI) * displacement * waveIntensity * Math.min(1, turn / count / 0.55);
 }
 
-export default function PaletteDisk({ colors, playing, rpm, sortSpinStartedAt, selected, onSelect, onHover, onReorder, label, children }: {
+export default function PaletteDisk({ colors, playing, rpm, sortSpinStartedAt, selected, onSelect, onHover, onReorder, projection, label, children }: {
   colors: string[];
   playing: boolean;
   rpm: number;
@@ -29,6 +30,7 @@ export default function PaletteDisk({ colors, playing, rpm, sortSpinStartedAt, s
   onSelect: (color: string) => void;
   onHover: (color: string | null) => void;
   onReorder?: (source: string, target: string) => void;
+  projection: MutableRefObject<DeckProjection | undefined>;
   label: ReactNode;
   children?: ReactNode;
 }) {
@@ -161,10 +163,14 @@ export default function PaletteDisk({ colors, playing, rpm, sortSpinStartedAt, s
   }, [colors, count]);
 
   function pointAt(event: PointerEvent<HTMLDivElement>) {
-    const rect = event.currentTarget.getBoundingClientRect();
+    const disk = event.currentTarget;
+    const rect = disk.getBoundingClientRect();
+    const x = event.clientX - rect.left - rect.width / 2;
+    const y = event.clientY - rect.top - rect.height / 2;
+    const local = projection.current?.recordPoint(event.clientX, event.clientY) ?? { x, y };
     return {
-      x: (event.clientX - rect.left) / rect.width * 2 - 1,
-      y: (event.clientY - rect.top) / rect.height * 2 - 1,
+      x: local.x * 2 / disk.offsetWidth,
+      y: local.y * 2 / disk.offsetHeight,
     };
   }
 

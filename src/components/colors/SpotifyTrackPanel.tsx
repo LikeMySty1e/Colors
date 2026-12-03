@@ -1,11 +1,11 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { loadSpotifyApi, parseSpotifyTrack, spotifyTrackUrl, type SpotifyController, type SpotifyTrackDetails } from "@/lib/spotify-embed";
 
-export type SpotifyPlayback = { start: () => "sent" | "queued" | "unavailable"; stop: () => void };
+export type SpotifyPlayback = { start: (delay?: number) => "sent" | "queued" | "unavailable"; stop: () => void };
 
 type Props = {
   trackId?: string;
@@ -16,10 +16,11 @@ type Props = {
   busy: boolean;
   onSave: (trackId?: string) => Promise<boolean>;
   onPlayback: (playing: boolean) => void;
+  onStartFailed: () => void;
 };
 
 const SpotifyTrackPanel = forwardRef<SpotifyPlayback, Props>(function SpotifyTrackPanel(
-  { trackId, displayHost, playing, expanded, setExpanded, busy, onSave, onPlayback }, ref,
+  { trackId, displayHost, playing, expanded, setExpanded, busy, onSave, onPlayback, onStartFailed }, ref,
 ) {
   const [draft, setDraft] = useState(trackId ? spotifyTrackUrl(trackId) : "");
   const [error, setError] = useState("");
@@ -32,31 +33,55 @@ const SpotifyTrackPanel = forwardRef<SpotifyPlayback, Props>(function SpotifyTra
   const started = useRef(false);
   const lastPosition = useRef<number>();
   const ready = useRef(false);
-  const pendingStart = useRef(false);
+  const pendingStart = useRef<number>();
+  const cueTimer = useRef<number>();
+  const confirmationTimer = useRef<number>();
   const [waitingToStart, setWaitingToStart] = useState(false);
 
+  const cancelStart = useCallback(() => {
+    pendingStart.current = undefined;
+    window.clearTimeout(cueTimer.current);
+    window.clearTimeout(confirmationTimer.current);
+  }, []);
+
+  const scheduleStart = useCallback(() => {
+    const player = controller.current;
+    const deadline = pendingStart.current;
+    if (!player || !ready.current || deadline === undefined) return;
+    const launch = () => {
+      if (pendingStart.current !== deadline) return;
+      pendingStart.current = undefined;
+      if (started.current) player.resume();
+      else player.play();
+      confirmationTimer.current = window.setTimeout(() => {
+        setWaitingToStart(false);
+        setExpanded(true);
+        onStartFailed();
+      }, 7000);
+    };
+    const wait = deadline - performance.now();
+    if (wait > 0) cueTimer.current = window.setTimeout(launch, wait);
+    else launch();
+  }, [onStartFailed, setExpanded]);
+
   useImperativeHandle(ref, () => ({
-    start() {
+    start(delay = 0) {
       if (status === "fallback") {
         setExpanded(true);
         return "unavailable";
       }
-      if (!controller.current || !ready.current) {
-        pendingStart.current = true;
-        setWaitingToStart(true);
-        return "queued";
-      }
+      cancelStart();
+      pendingStart.current = performance.now() + delay;
       setWaitingToStart(true);
-      if (started.current) controller.current.resume();
-      else controller.current.play();
-      return "sent";
+      scheduleStart();
+      return pendingStart.current === undefined ? "sent" : "queued";
     },
     stop() {
-      pendingStart.current = false;
+      cancelStart();
       setWaitingToStart(false);
       controller.current?.pause();
     },
-  }), [setExpanded, status]);
+  }), [cancelStart, scheduleStart, setExpanded, status]);
 
   useEffect(() => {
     if (!trackId) return;
@@ -86,8 +111,11 @@ const SpotifyTrackPanel = forwardRef<SpotifyPlayback, Props>(function SpotifyTra
       controller.current?.destroy();
       controller.current = undefined;
       container?.replaceChildren();
-      if (pendingStart.current) setExpanded(true);
-      pendingStart.current = false;
+      if (pendingStart.current !== undefined) {
+        setExpanded(true);
+        onStartFailed();
+      }
+      cancelStart();
       setWaitingToStart(false);
       setStatus("fallback");
     }
@@ -108,10 +136,7 @@ const SpotifyTrackPanel = forwardRef<SpotifyPlayback, Props>(function SpotifyTra
           window.clearTimeout(deadline);
           ready.current = true;
           setStatus("ready");
-          if (pendingStart.current) {
-            pendingStart.current = false;
-            player.play();
-          }
+          scheduleStart();
         });
         player.addListener("playback_update", event => {
           if (!active || fallback || !event.data) return;
@@ -130,6 +155,7 @@ const SpotifyTrackPanel = forwardRef<SpotifyPlayback, Props>(function SpotifyTra
           }
           // Spotify can report an unpaused player before its playback clock starts moving.
           if (typeof position === "number" && previousPosition !== undefined && position > previousPosition) {
+            cancelStart();
             started.current = true;
             setWaitingToStart(false);
             onPlayback(true);
@@ -144,11 +170,12 @@ const SpotifyTrackPanel = forwardRef<SpotifyPlayback, Props>(function SpotifyTra
       const player = controller.current;
       controller.current = undefined;
       ready.current = false;
+      cancelStart();
       lastPosition.current = undefined;
       player?.destroy();
       container.replaceChildren();
     };
-  }, [trackId, displayHost, onPlayback, setExpanded]);
+  }, [trackId, displayHost, cancelStart, onPlayback, onStartFailed, scheduleStart, setExpanded]);
 
   useEffect(() => {
     const frame = host.current?.querySelector("iframe");

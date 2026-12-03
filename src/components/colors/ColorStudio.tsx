@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { flushSync } from "react-dom";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { defaultColor, normalizeHex, toRgb } from "@/lib/colors";
 import { deleteCollection, firstCollection, readCollections, saveCollection, type Collection, type PaletteColor } from "@/lib/palette-db";
 import { forgetPaletteOrder, initialOrder, moveColor, orderColors, readPaletteOrder, shuffleColors, storePaletteOrder, type PaletteOrder, type SortMode } from "@/lib/palette-order";
@@ -15,9 +15,36 @@ import RecordShelf from "./RecordShelf";
 import RecordThumbnail from "./RecordThumbnail";
 import SpotifyTrackPanel, { type SpotifyPlayback } from "./SpotifyTrackPanel";
 import TurntableControls, { recordSpeeds, TurntableRivets, TurntableSort } from "./TurntableControls";
+import TurntableScene, { tonearmCueDuration, type DeckProjection } from "./TurntableScene";
 
 type ShelfForeground = { frame: CSSProperties; records: { id: string; style: CSSProperties }[] };
 const sortAnimationStorageKey = "colors-studio:sort-animation";
+
+function currentColorDate() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function DeleteButton({ disabled, onDelete }: { disabled: boolean; onDelete: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+
+  return (
+    <button type="button" className="text-button heading-action" disabled={disabled}
+      onBlur={() => setConfirming(false)}
+      onKeyDown={event => {
+        if (event.key === "Escape") setConfirming(false);
+        if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+      }}
+      onClick={() => {
+        setConfirming(!confirming);
+        if (confirming) onDelete();
+      }}>
+      {confirming ? "Точно?" : "Удалить"}
+    </button>
+  );
+}
 
 export default function ColorStudio({ initialPhotoMode = false }: { initialPhotoMode?: boolean }) {
   const [collections, setCollections] = useState([firstCollection]);
@@ -29,12 +56,20 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   const outgoingAnimation = useRef<Animation>();
   const seatingAnimation = useRef<Animation>();
   const recordMotion = useRef<HTMLDivElement>(null);
+  const deckProjection = useRef<DeckProjection>();
+  const [viewButtonMount, setViewButtonMount] = useState<HTMLDivElement | null>(null);
   const studioRef = useRef<HTMLDivElement>(null);
   const active = collections.find(collection => collection.id === activeId) ?? firstCollection;
   const colors = active.colors;
   const [selected, setSelected] = useState(defaultColor);
   const [draft, setDraft] = useState(defaultColor);
   const [playing, setPlaying] = useState(false);
+  const [cueing, setCueing] = useState(false);
+  const handleSpotifyPlayback = useCallback((active: boolean) => {
+    setPlaying(active);
+    if (active) setCueing(false);
+  }, []);
+  const handleSpotifyStartFailed = useCallback(() => setCueing(false), []);
   const spotifyPlayback = useRef<SpotifyPlayback>(null);
   const [spotifyDisplay, setSpotifyDisplay] = useState<HTMLDivElement | null>(null);
   const [spotifyExpanded, setSpotifyExpanded] = useState(false);
@@ -99,7 +134,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   }
 
   function activate(record: Collection, keepPhotoMode = false) {
-    spotifyPlayback.current?.stop();
+    stopSpotify();
     setSpotifyExpanded(false);
     setActiveId(record.id);
     setPlaying(false);
@@ -131,9 +166,10 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
       : y - 36;
 
     function pose(offset: number, left: number, top: number, scale: number, tilt: number, turn: number, shadow: number, easing: string): Keyframe {
+      const local = deckProjection.current?.toLocal(left, top) ?? { x: left, y: top };
       return {
         offset,
-        transform: `perspective(900px) translate3d(${left}px, ${top}px, 0) rotateX(${tilt}deg) rotateZ(${turn * direction}deg) scale(${scale})`,
+        transform: `perspective(900px) translate3d(${local.x}px, ${local.y}px, 0) rotateX(${tilt}deg) rotateZ(${turn * direction}deg) scale(${scale})`,
         filter: `drop-shadow(0 ${shadow / 2}px ${shadow}px rgb(0 0 0 / 48%))`,
         easing,
       };
@@ -235,9 +271,9 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   async function switchRecord(record: Collection) {
     if (record.id === activeId || switching.current) return;
     cancelSortSpin();
-    spotifyPlayback.current?.stop();
+    stopSpotify();
     setPlaying(false);
-    if (photoMode || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (photoMode || deckProjection.current?.faceVisible === false || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       activate(record, photoMode);
       return;
     }
@@ -260,7 +296,12 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     if (!ready || busy || switching.current) return;
     setBusy(true);
     try {
-      const record = { id: crypto.randomUUID(), name: (hexes.length ? "Контрастная коллекция " : "Коллекция ") + (collections.length + 1), colors: hexes.map(hex => ({ hex, note: "", date: "" })) };
+      const date = currentColorDate();
+      const record = {
+        id: crypto.randomUUID(),
+        name: (hexes.length ? "Контрастная коллекция " : "Коллекция ") + (collections.length + 1),
+        colors: hexes.map(hex => ({ hex, note: "", date })),
+      };
       const saved = await saveCollection(record.id, current => current, record, photo);
       flushSync(() => replaceCollection(saved));
       await switchRecord(record);
@@ -278,7 +319,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     setBusy(true);
     try {
       const result = await deleteCollection(activeId);
-      spotifyPlayback.current?.stop();
+      stopSpotify();
       setPlaying(false);
       deletedRecords.current.add(activeId);
       forgetPaletteOrder(activeId);
@@ -288,7 +329,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
         return remaining;
       });
 
-      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const reducedMotion = deckProjection.current?.faceVisible === false || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (!reducedMotion) {
         flushSync(() => {
           setPhotoMode(false);
@@ -297,9 +338,10 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
         const disk = recordMotion.current;
         if (disk) {
           const distance = window.innerHeight - disk.getBoundingClientRect().top + 36;
+          const end = deckProjection.current?.toLocal(0, distance) ?? { x: 0, y: distance };
           const animation = disk.animate([
             { transform: "translateY(0)", easing: "cubic-bezier(.36,0,.7,1)" },
-            { transform: `translateY(${distance}px)` },
+            { transform: `translate(${end.x}px, ${end.y}px)` },
           ], { duration: 540, fill: "both" });
           outgoingAnimation.current = animation;
           await animation.finished.catch(() => {});
@@ -396,13 +438,14 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
   async function save(remove = false) {
     const color = remove ? selected : normalizeHex(draft);
     if (!color || busy || !ready) return;
+    const date = currentColorDate();
     setBusy(true);
     try {
       replaceCollection(await saveCollection(activeId, record => ({
         ...record,
         colors: remove ? record.colors.filter(item => item.hex !== color)
           : record.colors.some(item => item.hex === color) ? record.colors
-            : [...record.colors, { hex: color, note: "", date: "" }],
+            : [...record.colors, { hex: color, note: "", date }],
       })));
       if (!remove) select(color);
       else if (colors.length === 1 && !active.spotifyTrackId) setPlaying(false);
@@ -427,14 +470,21 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     }
   }
 
+  function stopSpotify() {
+    spotifyPlayback.current?.stop();
+    setCueing(false);
+  }
+
   function togglePlayback() {
-    if (playing) {
-      spotifyPlayback.current?.stop();
+    if (playing || cueing) {
+      stopSpotify();
       setPlaying(false);
       return;
     }
     if (active.spotifyTrackId) {
-      const start = spotifyPlayback.current?.start();
+      const delay = deckProjection.current?.hasTonearm && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? tonearmCueDuration : 0;
+      const start = spotifyPlayback.current?.start(delay);
+      setCueing(start === "queued" || start === "sent");
       setMessage(start === "unavailable" || !start ? "Запустите трек в открытом плеере Spotify." : "");
       return;
     }
@@ -447,7 +497,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
     setBusy(true);
     try {
       replaceCollection(await saveCollection(activeId, record => ({ ...record, spotifyTrackId: trackId })));
-      spotifyPlayback.current?.stop();
+      stopSpotify();
       setPlaying(false);
       return true;
     } catch {
@@ -486,41 +536,48 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
           </Link>
           <nav className="segments" aria-label="Рабочая область">
             <button onClick={() => setPhotoMode(false)} aria-pressed={!photoMode}>Палитра</button>
-            <button onClick={() => { cancelSortSpin(); spotifyPlayback.current?.stop(); setSpotifyExpanded(false); setPlaying(false); setPhotoMode(true); setHovered(null); }} aria-pressed={photoMode}>Из фото</button>
+            <button onClick={() => { cancelSortSpin(); stopSpotify(); setSpotifyExpanded(false); setPlaying(false); setPhotoMode(true); setHovered(null); }} aria-pressed={photoMode}>Из фото</button>
           </nav>
           <span className="storage"><i />{storageError ? "Хранилище недоступно" : ready ? "Локальная палитра" : "Загрузка палитры"}</span>
         </div>
       </header>
       <main className="studio">
         <div className="workspace">
-          <RecordShelf hiddenPreviews={foreground?.records.map(record => record.id)} collections={collections} orders={orders} active={activeId} busy={!ready || busy || Boolean(phase)}
-            onCreate={() => void createRecord()} onSelect={id => {
-              const record = collections.find(collection => collection.id === id);
-              if (record) void switchRecord(record);
-            }} />
+          <div className="collection-column">
+            <RecordShelf hiddenPreviews={foreground?.records.map(record => record.id)} collections={collections} orders={orders} active={activeId} busy={!ready || busy || Boolean(phase)}
+              onCreate={() => void createRecord()} onSelect={id => {
+                const record = collections.find(collection => collection.id === id);
+                if (record) void switchRecord(record);
+              }} />
+            <div className="turntable-view-mount" ref={setViewButtonMount} />
+          </div>
           <div className="work-area">
             <section className={["work-panel", photoMode && "panel", phase && "record-transferring"].filter(Boolean).join(" ")}
               aria-label={photoMode ? "Цвет из фото" : "Проигрыватель"}>
               {photoMode && <div className="panel-heading"><h2>Цвет из фото</h2></div>}
-              <div hidden={photoMode} className="disk-stage">
-                <div className="disk-grid" aria-hidden="true" />
-                <TurntableRivets />
-                <div className="spotify-deck-mount" ref={setSpotifyDisplay} />
-                <TurntableSort key={activeId} mode={sortChoice ?? order.mode} disabled={!ready || busy || Boolean(phase) || (sorting && sortChoice === undefined)}
-                  canShuffle={canReorder} animate={sortAnimation} onAnimate={toggleSortAnimation} onChange={requestSort} />
-                <div className="turntable-arm" hidden aria-hidden="true"><i /><span /></div>
-                <div className="turntable-platter">
-                  <div className="record-motion" ref={recordMotion}>
-                    <PaletteDisk key={activeId} playing={playing && !phase && !photoMode} rpm={recordSpeeds[speed]} sortSpinStartedAt={sortSpinStartedAt}
-                      colors={paletteHex} selected={selected} onSelect={select} onHover={setHovered} onReorder={canReorder && !sorting ? reorder : undefined}
-                      label={<RecordLabel name={active.name} onRename={name => void renameRecord(name)} />}>
-                      {selectedColor && <ColorDetails key={selectedColor.hex} color={selectedColor} onSave={saveDetails} />}
-                    </PaletteDisk>
+              <TurntableScene hidden={photoMode} restored={ready || storageError} locked={Boolean(phase)} projection={deckProjection} viewButtonMount={viewButtonMount}
+                playing={playing && Boolean(active.spotifyTrackId)} needleDown={Boolean(active.spotifyTrackId) && (playing || cueing)} colors={paletteHex}>
+                <div className="disk-stage">
+                  <div className="disk-grid" aria-hidden="true" />
+                  <TurntableRivets />
+                  <div className="spotify-deck-mount" ref={setSpotifyDisplay} />
+                  <TurntableSort key={activeId} mode={sortChoice ?? order.mode} disabled={!ready || busy || Boolean(phase) || (sorting && sortChoice === undefined)}
+                    canShuffle={canReorder} animate={sortAnimation} onAnimate={toggleSortAnimation} onChange={requestSort} />
+                  <div className="turntable-arm" hidden aria-hidden="true"><i /><span /></div>
+                  <div className="turntable-platter">
+                    <div className="record-motion" ref={recordMotion}>
+                      <PaletteDisk key={activeId} playing={playing && !phase && !photoMode} rpm={recordSpeeds[speed]} sortSpinStartedAt={sortSpinStartedAt}
+                        colors={paletteHex} selected={selected} onSelect={select} onHover={setHovered} onReorder={canReorder && !sorting ? reorder : undefined}
+                        projection={deckProjection}
+                        label={<RecordLabel name={active.name} onRename={name => void renameRecord(name)} />}>
+                        {selectedColor && <ColorDetails key={selectedColor.hex} color={selectedColor} onSave={saveDetails} />}
+                      </PaletteDisk>
+                    </div>
                   </div>
+                  <TurntableControls playing={playing} starting={cueing} speed={speed} disabled={(!colors.length && !active.spotifyTrackId) || Boolean(phase)}
+                    onToggle={togglePlayback} onSpeed={setSpeed} />
                 </div>
-                <TurntableControls playing={playing} speed={speed} disabled={(!colors.length && !active.spotifyTrackId) || Boolean(phase)}
-                  onToggle={togglePlayback} onSpeed={setSpeed} />
-              </div>
+              </TurntableScene>
               <div hidden={!photoMode}><PhotoSampler key={activeId} collectionId={activeId} enabled={photoMode && ready} busy={busy || Boolean(phase)} onSample={select} onCreateCollection={(hexes, photo) => void createRecord(hexes, photo)} /></div>
             </section>
             {!photoMode && <div className="work-footer"><span>{canReorder ? "Нажмите на сектор, чтобы выбрать цвет, или перетащите его" : colors.length ? "Нажмите на сектор, чтобы выбрать цвет" : "Выберите оттенок справа и сохраните его."}</span></div>}
@@ -529,8 +586,8 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
             <section className="panel inspector" aria-labelledby="color-title">
               <div className="panel-heading">
                 <h2 id="color-title">Активный цвет</h2>
-                {selectedColor && <button type="button" className="text-button heading-action"
-                  disabled={!ready || busy} onClick={() => void save(true)}>Удалить</button>}
+                {selectedColor && <DeleteButton key={`${activeId}:${selectedColor.hex}`}
+                  disabled={!ready || busy || Boolean(phase)} onDelete={() => void save(true)} />}
               </div>
               <div className="color-preview" style={{ background: selected }} />
               <div className="color-values">
@@ -559,8 +616,7 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
             <section className="panel collection" aria-labelledby="collection-title">
               <div className="panel-heading">
                 <h2 id="collection-title">Коллекция</h2><span className="count">{colors.length}</span>
-                <button type="button" className="text-button heading-action" disabled={!ready || busy || Boolean(phase)}
-                  onClick={() => void removeRecord()}>Удалить</button>
+                <DeleteButton key={activeId} disabled={!ready || busy || Boolean(phase)} onDelete={() => void removeRecord()} />
               </div>
               <div className="swatches">
                 {paletteHex.map((color, index) => {
@@ -602,7 +658,8 @@ export default function ColorStudio({ initialPhotoMode = false }: { initialPhoto
             </section>
             {!photoMode && <SpotifyTrackPanel key={activeId + ":" + (active.spotifyTrackId ?? "")}
               ref={spotifyPlayback} displayHost={spotifyDisplay} playing={playing} trackId={active.spotifyTrackId} busy={!ready || busy || Boolean(phase)}
-              expanded={spotifyExpanded} setExpanded={setSpotifyExpanded} onSave={attachSpotifyTrack} onPlayback={setPlaying} />}
+              expanded={spotifyExpanded} setExpanded={setSpotifyExpanded} onSave={attachSpotifyTrack}
+              onPlayback={handleSpotifyPlayback} onStartFailed={handleSpotifyStartFailed} />}
             {photoMode && (
               <section className="panel collection photo-record-preview" aria-labelledby="photo-record-title">
                 <div className="panel-heading"><h2 id="photo-record-title">{active.name}</h2></div>
